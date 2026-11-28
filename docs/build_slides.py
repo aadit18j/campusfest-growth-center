@@ -248,7 +248,7 @@ slide3 = f"""
       <li><b>Insight to action:</b> it drafts tasks, budget or status changes; nothing runs until a person clicks Confirm. Every change lands in the activity log</li>
       <li><b>Rhythm:</b> Monday guardrail review, owners and deadlines set in the tracker, Thursday recheck</li></ul></div>
   </div>
-  <div class="foot"><span>Turnout signals from {n(drv['n_confirmed'])} confirmed 2025 registrants; associations, not proven causes, which is why bets 2 and 4 launch as A/B tests.</span><span>Product link and README in the submission folder</span></div>
+  <div class="foot"><span>Turnout signals from {n(drv['n_confirmed'])} confirmed 2025 registrants; associations, not proven causes, which is why bets 2 and 4 launch as A/B tests.</span><span style="color:#475569">Live product: <a style="color:#3451d1" href="https://campusfest-growth-center-61wf.onrender.com">campusfest-growth-center-61wf.onrender.com</a> · Code: <a style="color:#3451d1" href="https://github.com/aadit18j/campusfest-growth-center">github.com/aadit18j/campusfest-growth-center</a></span></div>
 </section>"""
 
 html = f"<!doctype html><html><head><meta charset='utf-8'><title>CampusFest Growth Strategy</title><link href='https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap' rel='stylesheet'><style>{CSS}</style></head><body>{slide1}{slide2}{slide3}</body></html>"

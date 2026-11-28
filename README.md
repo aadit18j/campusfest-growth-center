@@ -8,7 +8,8 @@ A growth strategy (3 slides) and a working command center: analytics dashboard, 
 | Deliverable | Where |
 |---|---|
 | 3-slide strategy PDF | `docs/Growth_Strategy_3_Slides.pdf` (built from the same engine as the app by `docs/build_slides.py`) |
-| Working product | `python run.py`, then open http://127.0.0.1:8000 (or the hosted link in the submission note) |
+| Working product (live) | **https://campusfest-growth-center-61wf.onrender.com** (free hosting: the first visit after 15 minutes idle takes about a minute to wake) |
+| Source code | https://github.com/aadit18j/campusfest-growth-center · or run locally with `python run.py` and open http://127.0.0.1:8000 |
 | This README | research, assumptions, calculations, sources, framework, setup, tools, limitations |
 
 ---
@@ -217,13 +218,13 @@ FastAPI backend + SQLite + a no-build HTML/JS frontend. One analytics engine (`b
 | Time | A replay bar sets the as-of date for every view and for the AI (with week by week playback). Nothing after the date is visible |
 
 ### Embedded AI Growth Analyst
-* **Grounded:** 14 tools over the same engine: overview, campaign scorecard, funnel, trends, alerts, projection, turnout drivers, budget optimiser, what-if, next edition plan, tasks, **read only SQL** for unfamiliar questions, a calculator for every number it reports, and `propose_actions`.
+* **Grounded:** every question carries a compact snapshot computed by the engine for the selected date (KPIs, campaign scorecard, alerts, open tasks), so most answers need a single model call. For anything deeper it has 14 tools over the same engine: overview, campaign scorecard, funnel, trends, alerts, projection, turnout drivers, budget optimiser, what-if, next edition plan, tasks, **read only SQL** for unfamiliar questions, a calculator for every number it reports, and `propose_actions`.
 * **Honest:** the system prompt carries the metric rules; answers tag claims as [data], [derived] or [assumption]; it states when the data cannot answer (age, gender, college of a person, venue capacity, reasons for not attending, causal lift) and offers the closest proxy.
 * **Connected to execution:** it can only propose create/update task, pause/scale a campaign, change a planned budget, assumption or guardrail. Each proposal appears as a card with Confirm / Reject; nothing changes until a person confirms, and every change is logged.
 * **Follow-ups:** conversations persist; earlier turns and the outcome of each proposal are passed back as context.
 * **Transparent:** every answer shows which tools ran with which inputs.
 * **Safe:** SQL is read only (single SELECT/WITH, read-only connection, 5 second limit, 200 rows); the calculator is an AST whitelist, not `eval`.
-* **Providers:** Claude (`claude-opus-5-5`, adaptive thinking, effort `medium`, prompt caching, server-side refusal fallback enabled) or Gemini (`gemini-3.5-flash`, free tier) chosen by whichever key is present.
+* **Providers:** Claude (`claude-opus-5-5`, adaptive thinking, effort `medium`, prompt caching, server-side refusal fallback enabled) or Gemini (`gemini-3.5-flash`, free tier, with automatic fallback to lighter Gemini models when a model's quota is used up) chosen by whichever key is present. The hosted demo runs on Gemini.
 
 ### Suggested demo workflow (about 3 minutes)
 1. Set the date to **15 March 2025**. Ask: *"Are we on track to hit the visitor goal?"*
@@ -302,4 +303,4 @@ python docs/build_slides.py
 * **No demographics, college, location or venue data** exist in the dataset; the AI says so instead of guessing.
 * **Spend posts in lumps**, so weekly cost per registration is noisy; decisions use 14 day windows.
 * **Single user, no login**, and free hosting resets data on restart. Production would add auth, Postgres and per user audit.
-* **AI answers cost money** on the Claude API (Gemini has a free tier); without a key the copilot explains how to connect and everything else still works.
+* **AI answers cost money** on the Claude API. The hosted demo uses Gemini's free tier, whose quota Google does not publish; heavy use can hit it. The app then waits and retries, falls back to a lighter model, and finally shows a clear "quota used up, try again shortly" message. The chat is also capped at 60 questions per visitor per hour. Without any key the copilot explains how to connect and everything else still works.
