@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+data/growth.db
+docs/_slides.db
+docs/_preview_*.png
+.pytest_cache/
+.env

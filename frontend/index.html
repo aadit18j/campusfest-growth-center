@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CampusFest Growth Center</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">CF</div>
+      <div>
+        <div class="brand-title">Growth Center</div>
+        <div class="brand-sub">Attendee growth</div>
+      </div>
+    </div>
+    <nav id="nav">
+      <a href="#/overview" data-page="overview"><span class="ico">◎</span>Command Center</a>
+      <a href="#/campaigns" data-page="campaigns"><span class="ico">▤</span>Campaigns</a>
+      <a href="#/diagnose" data-page="diagnose"><span class="ico">◈</span>Diagnose</a>
+      <a href="#/plan" data-page="plan"><span class="ico">◧</span>Plan and Allocate</a>
+      <a href="#/execution" data-page="execution"><span class="ico">☰</span>Execution <span class="nav-badge" id="nav-pending" hidden></span></a>
+      <a href="#/data" data-page="data"><span class="ico">⛁</span>Data</a>
+    </nav>
+    <div class="sidebar-foot">
+      <div id="provider-chip" class="provider-chip">AI: checking</div>
+      <button class="btn-ghost small" id="btn-settings">Settings</button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 id="page-title">Command Center</h1>
+        <div class="context" id="context-line"></div>
+      </div>
+      <div class="timebar">
+        <button class="btn-icon" id="btn-play" title="Replay the campaign week by week">▶</button>
+        <input type="range" id="asof-slider" min="0" max="100" value="100" />
+        <input type="date" id="asof-date" />
+        <button class="btn-ghost small" id="btn-latest">Latest</button>
+        <span class="phase" id="phase-badge"></span>
+      </div>
+      <button class="btn-primary" id="btn-copilot">Ask the Growth Analyst</button>
+    </header>
+    <section id="view" class="view"></section>
+  </div>
+
+  <aside class="copilot" id="copilot" aria-hidden="true">
+    <div class="copilot-head">
+      <div>
+        <div class="copilot-title">Growth Analyst</div>
+        <div class="copilot-sub" id="copilot-sub">Answers from live campaign data</div>
+      </div>
+      <div class="copilot-actions">
+        <button class="btn-ghost small" id="btn-newchat">New chat</button>
+        <button class="btn-icon" id="btn-closecopilot" title="Close">✕</button>
+      </div>
+    </div>
+    <div class="chat" id="chat"></div>
+    <div class="suggestions" id="suggestions"></div>
+    <form class="composer" id="composer">
+      <textarea id="chat-input" rows="2" placeholder="Ask about performance, bottlenecks, budget or tasks..."></textarea>
+      <button class="btn-primary" type="submit" id="chat-send">Send</button>
+    </form>
+  </aside>
+
+  <div class="modal-backdrop" id="modal-backdrop" hidden>
+    <div class="modal" id="modal"></div>
+  </div>
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

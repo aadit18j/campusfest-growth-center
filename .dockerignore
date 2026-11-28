@@ -1,0 +1,4 @@
+__pycache__/
+data/growth.db
+docs/_preview_*.png
+.pytest_cache/
