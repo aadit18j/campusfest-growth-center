@@ -251,3 +251,42 @@ def test_public_deployment_safeguards():
         M._check_rate(SimpleNamespace(headers={"x-forwarded-for": "8.8.8.8"}, client=None))  # other visitors unaffected
     finally:
         M.CHAT_PER_HOUR = old
+
+
+def test_gemini_quota_fallback_with_mock():
+    class _Mock429(_Mock):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            _Mock.calls.append({"path": self.path, "body": body})
+            code, resp = _Mock.script[len(_Mock.calls) - 1]
+            data = json.dumps(resp).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    _Mock.calls = []
+    _Mock.script = [
+        (429, {"error": {"code": 429, "message": "quota", "details": []}}),
+        (200, {"candidates": [{"content": {"role": "model", "parts": [{"text": "Answer from the snapshot [data]."}]}}]}),
+    ]
+    srv = HTTPServer(("127.0.0.1", 0), _Mock429)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    os.environ.update(GEMINI_API_KEY="test", GEMINI_API_BASE=f"http://127.0.0.1:{srv.server_port}", GEMINI_FALLBACK_MODELS="lite-model")
+    agent._gemini_state["model"] = None
+    try:
+        out = agent.chat(agent.new_session(), "How many visitors?", "2025-04-20")
+        assert "snapshot" in out["content"] and out["provider"]["model"] == "lite-model"
+        assert "lite-model" in _Mock.calls[1]["path"]
+        assert "<data_snapshot>" in _Mock.calls[0]["body"]["contents"][-1]["parts"][0]["text"]
+        # all models exhausted -> friendly quota message, not a stack trace
+        _Mock.calls = []
+        _Mock.script = [(429, {"error": {"code": 429, "message": "quota"}})] * 2
+        out = agent.chat(agent.new_session(), "Again?", "2025-04-20")
+        assert out["error"] == "provider_quota" and "quota" in out["content"].lower()
+    finally:
+        srv.shutdown()
+        for k in ("GEMINI_API_KEY", "GEMINI_FALLBACK_MODELS", "GEMINI_API_BASE"):
+            os.environ.pop(k, None)
+        agent._gemini_state["model"] = None

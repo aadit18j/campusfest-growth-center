@@ -27,7 +27,7 @@ from . import config, db, planning
 SYSTEM_PROMPT = """You are the Growth Analyst copilot inside the CampusFest Growth Center, the command center a festival team uses to grow ACTUAL ATTENDANCE (Challenge A: attendee growth). You answer with the team's live data, diagnose performance, recommend actions, and turn agreed actions into tracked tasks.
 
 GROUND RULES
-1. Numbers come only from tools called in this conversation. Never estimate, recall or invent a figure. For arithmetic on tool outputs (sums, ratios, differences, what-ifs) call `calculate` and show the formula briefly.
+1. Numbers come only from the DATA SNAPSHOT attached to the latest user message or from tools called in this conversation. Never estimate, recall or invent a figure. The snapshot is computed by the same engine as the dashboard for the selected date; answer from it when it is enough, and call tools only for what it lacks (trends, funnels, turnout drivers, SQL, optimiser, what-ifs, tasks, actions). When you need several tools, request them together in one turn. For any new arithmetic (sums, ratios, differences, what-ifs) call `calculate` and show the formula briefly.
 2. Respect the selected date (as_of). Each user message states it. Nothing after that date exists. If the user asks about another date, pass as_of explicitly.
 3. Use the official definitions:
    - Verified visitors = distinct EXTERNAL people with a check-in where result='admitted' AND verification='verified'. Denied, pending, unverified, internal, staff and test records never count. Repeat scans of one person count once.
@@ -457,21 +457,74 @@ def _gemini_schema(s):
     return s
 
 
-def _gemini_loop(history: list, ctx: dict, trace: list) -> str:
+class ProviderQuotaError(RuntimeError):
+    pass
+
+
+_gemini_state = {"model": None}
+
+
+def _retry_delay(err_json: dict) -> float:
+    for d in (err_json.get("error") or {}).get("details", []) or []:
+        if "retryDelay" in d:
+            try:
+                return float(str(d["retryDelay"]).rstrip("s"))
+            except ValueError:
+                pass
+    return 0.0
+
+
+def _gemini_post(body: dict, key: str, contents: list):
+    """POST generateContent with a wait-and-retry on short rate limits and fallback to lighter models,
+    because Gemini free-tier quotas apply per model."""
     import httpx
 
-    key = _runtime_keys.get("gemini") or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     base = os.getenv("GEMINI_API_BASE", "https://generativelanguage.googleapis.com")
-    url = f"{base}/v1beta/models/{config.GEMINI_MODEL}:generateContent"
+    fallbacks = os.getenv("GEMINI_FALLBACK_MODELS", "gemini-flash-lite-latest,gemini-flash-latest")
+    models = [config.GEMINI_MODEL] + [m.strip() for m in fallbacks.split(",") if m.strip() and m.strip() != config.GEMINI_MODEL]
+    if _gemini_state["model"] in models:  # start from the model that last worked
+        models.remove(_gemini_state["model"])
+        models.insert(0, _gemini_state["model"])
+    last = None
+    for i, model in enumerate(models):
+        if i > 0:  # thought signatures are model specific; drop them when switching model
+            for c in contents:
+                for part in c.get("parts", []):
+                    part.pop("thoughtSignature", None)
+        for attempt in range(2):
+            r = httpx.post(f"{base}/v1beta/models/{model}:generateContent", json=body, headers={"x-goog-api-key": key}, timeout=120)
+            if r.status_code == 200:
+                _gemini_state["model"] = model
+                return r.json(), model
+            try:
+                ej = r.json()
+            except ValueError:
+                ej = {}
+            last = (r.status_code, (ej.get("error") or {}).get("message", r.text[:300]))
+            if r.status_code == 429:
+                delay = _retry_delay(ej)
+                if attempt == 0 and 0 < delay <= 25:
+                    time.sleep(delay + 0.5)
+                    continue
+                break  # quota exhausted for this model: try the next one
+            if r.status_code == 404 or (r.status_code == 400 and "not found" in str(last[1]).lower()):
+                break  # model id not available on this key
+            raise RuntimeError(f"Gemini API error {r.status_code}: {str(last[1])[:300]}")
+    if last and last[0] == 429:
+        raise ProviderQuotaError("The free Gemini quota for this demo is used up for the moment (a Google limit, not an app error). "
+                                 "Please try again in a minute, or later today when the daily quota resets. Every dashboard view keeps working.")
+    raise RuntimeError(f"Gemini API error {last[0] if last else '?'}: {str(last[1] if last else '')[:300]}")
+
+
+def _gemini_loop(history: list, ctx: dict, trace: list) -> str:
+    key = _runtime_keys.get("gemini") or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]} for m in history]
     decls = [{"name": t["name"], "description": t["description"], "parameters": _gemini_schema(t["input_schema"])} for t in TOOLS]
     for _ in range(config.MAX_AGENT_STEPS):
         body = {"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]}, "contents": contents,
                 "tools": [{"functionDeclarations": decls}], "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}}}
-        r = httpx.post(url, json=body, headers={"x-goog-api-key": key}, timeout=120)
-        if r.status_code != 200:
-            raise RuntimeError(f"Gemini API error {r.status_code}: {r.text[:400]}")
-        data = r.json()
+        data, model = _gemini_post(body, key, contents)
+        ctx["model_used"] = model
         cand = (data.get("candidates") or [{}])[0]
         content = cand.get("content") or {"role": "model", "parts": []}
         parts = content.get("parts", [])
@@ -533,13 +586,36 @@ def _history_for_llm(session_id: str) -> list[dict]:
     return hist
 
 
+_SNAP_FIELDS = ["campaign_id", "campaign_name", "owner_name", "mgmt_status", "decision", "reasons", "planned_budget_inr", "spend_inr",
+                "identified", "registered", "confirmed", "cancelled", "waitlisted", "attended", "registration_rate_matured_21d",
+                "cost_per_registration", "cpr_14d", "cpr_prev_14d", "cost_per_attendee", "show_rate_confirmed", "show_rate_registered",
+                "brochure_share", "cancel_rate", "ctr_launch", "ctr_7d", "bottleneck"]
+
+
+def snapshot(as_of: str) -> dict:
+    """Compact, engine-computed context for the selected date, so most questions need a single model call."""
+    o = A.overview(as_of)
+    o["projection"].pop("by_campaign", None)
+    o["targets"].pop("history", None)
+    o.pop("definitions", None)
+    o["data_quality"].pop("import_report", None)
+    camps = [{k: r.get(k) for k in _SNAP_FIELDS} for r in A.campaign_table(as_of)]
+    tasks = A.task_list(as_of=as_of)
+    open_tasks = [{k: t.get(k) for k in ["task_id", "title", "owner_name", "campaign_name", "due_date", "status", "priority", "overdue"]}
+                  for t in tasks if t["status"] != "done"]
+    return A.clean({"overview": o, "campaigns": camps, "alerts": A.alerts(as_of)[:8], "open_tasks": open_tasks[:15],
+                    "tasks_total": len(tasks), "note": "Computed by the analytics engine at end of the selected date (IST). Use tools for anything not here."})
+
+
 def chat(session_id: str, user_text: str, as_of: str | None = None) -> dict:
     status = provider_status()
     eod = A.resolve_as_of(as_of)
     as_of_str = eod.strftime("%Y-%m-%d")
     ph = A.phase(eod)
     ctx = {"session_id": session_id, "as_of": as_of_str}
-    framed = f"[Selected date in the UI: {as_of_str} ({ph.replace('_', ' ')}). Latest data date: {A.latest_data_date().date()}.]\n{user_text}"
+    snap = json.dumps(snapshot(as_of_str), separators=(",", ":"), default=str)
+    framed = (f"[Selected date in the UI: {as_of_str} ({ph.replace('_', ' ')}). Latest data date: {A.latest_data_date().date()}.]\n"
+              f"<data_snapshot>{snap}</data_snapshot>\n\nQuestion: {user_text}")
     trace: list = []
     with db.tx() as conn:
         conn.execute("INSERT INTO chat_messages(session_id, role, content, display, created_at) VALUES(?,?,?,?,?)",
@@ -560,9 +636,14 @@ def chat(session_id: str, user_text: str, as_of: str | None = None) -> dict:
                 answer = _claude_loop(msgs, ctx, trace)
             else:
                 answer = _gemini_loop(history, ctx, trace)
+        except ProviderQuotaError as e:
+            answer = str(e)
+            error = "provider_quota"
         except Exception as e:
             answer = f"The model call failed: {type(e).__name__}: {str(e)[:300]}"
             error = "provider_error"
+    if ctx.get("model_used"):
+        status = {**status, "model": ctx["model_used"]}
     display = {"as_of": as_of_str, "trace": trace, "proposed": ctx.get("proposed", []), "provider": status, "error": error}
     with db.tx() as conn:
         cur = conn.execute("INSERT INTO chat_messages(session_id, role, content, display, created_at) VALUES(?,?,?,?,?)",
